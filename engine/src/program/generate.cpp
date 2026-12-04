@@ -220,7 +220,7 @@ namespace strata::metal_engine {
 void set_model_shard(const char* shard1);   // metal/src/engine/window.cpp
 void set_batch_slots(int n);   // metal/src/engine/window.cpp: how many --batch slots the window keeps state for
 #if defined(STRATA_GPU_METAL)  // loop-metal
-void loop_adapter_set(const char* path, int passes, float cd_omega);   // metal/src/engine/loop.inc: --loop-adapter
+void loop_adapter_set(const char* path, int passes, float cd_omega, bool collapse);   // metal/src/engine/loop.inc: --loop-adapter
 void loop_coda_set(const char* sel);                  // metal/src/engine/loop.inc: --loop-coda universal|compact
 void loop_pullback_set(const char* spec);             // metal/src/engine/loop.inc: --loop-pullback b2plus|c0,c1,c2,c3
 void taps_block_set(bool on);                         // metal/src/engine/dflash2.inc: --draft-tap block-input
@@ -1120,6 +1120,7 @@ struct Options {
     int loop_passes = 0;        ///< --loop-passes T (0: the window's default, 2)
     std::string loop_pullback;  ///< --loop-pullback b2plus|c0,c1,c2,c3: per-stream pullback of the last pass at the coda's entry (empty: off)
     float loop_cd_omega = 0.0f; ///< --loop-cd-omega F: LoopCD-Hidden on the core's last pass (0: off)
+    bool loop_collapse = false; ///< --loop-collapse: the core once, as the adapter's last pass (48 layers a token)
 #endif
     int64_t conversation_cache_mib = -1; // host RAM for independent conversations; -1: not given, --serve sizes it from the free RAM (#3493), 0: off
     int conversation_cache_slots = 4;
@@ -1415,6 +1416,7 @@ void usage() {
                  "                       16..31 run --loop-passes times (default 2); no --batch, no conversation cache, prompts read in windows\n"
                  "  --loop-passes T      the core's passes with --loop-adapter (2..8)\n"
                  "  --loop-cd-omega F    LoopCD-Hidden on the core's last pass, against pass 0's output (default 0 = off)\n"
+                 "  --loop-collapse      the core once, as the adapter's last pass (pass 0's core skipped): stock speed\n"
 #endif
                  "  --draft mtp|dflash2  the draft source (default mtp); dflash2 needs --draft-model PACK (tools/dflash2_pack.py)\n"
                  "                       and loads no MTP layer (--draft-fallback mtp keeps it as the fallback) (opt-in, Flash-Next, CUDA / HIP)\n"
@@ -4288,6 +4290,7 @@ int main(int argc, char** argv) {
         else if (a == "--loop-passes") o.loop_passes = std::atoi(next("--loop-passes"));
         else if (a == "--loop-pullback") o.loop_pullback = next("--loop-pullback");
         else if (a == "--loop-cd-omega") o.loop_cd_omega = std::strtof(next("--loop-cd-omega"), nullptr);
+        else if (a == "--loop-collapse") o.loop_collapse = true;
 #endif
         else if (a == "--conversation-cache-swap-block-mib") {
             const std::string value = next(a.c_str());
@@ -5810,7 +5813,7 @@ int main(int argc, char** argv) {
         o.conversation_cache_mib = 0;
         strata::metal_engine::loop_coda_set(o.loop_coda.c_str());
         strata::metal_engine::loop_pullback_set(o.loop_pullback.c_str());
-        strata::metal_engine::loop_adapter_set(o.loop_adapter.c_str(), o.loop_passes, o.loop_cd_omega);
+        strata::metal_engine::loop_adapter_set(o.loop_adapter.c_str(), o.loop_passes, o.loop_cd_omega, o.loop_collapse);
     }
 #endif
     o.mmap_experts = true;   // ... experts included: no resident copy of them (the GGUF shards in place)
