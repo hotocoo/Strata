@@ -40,7 +40,7 @@ bool prompt_run(const int64_t* tokens, int64_t n, int64_t pos0, const float* con
 }  // namespace strata::metal_engine
 
 namespace strata::metal_engine {
-void loop_adapter_set(const char* path, int passes);   // loop.inc
+void loop_adapter_set(const char* path, int passes, float cd_omega);   // loop.inc
 void loop_coda_set(const char* sel);                  // loop.inc
 }  // namespace strata::metal_engine
 
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
     strata::metal_engine::set_model_shard(argv[1]);
     if (!loop_path.empty()) {   // the looped core (Qwen4-35B-A3B-Loop.safetensors)
         strata::metal_engine::loop_coda_set(loop_coda.c_str());
-        strata::metal_engine::loop_adapter_set(loop_path.c_str(), loop_passes);
+        strata::metal_engine::loop_adapter_set(loop_path.c_str(), loop_passes, 0.0f);
     }
     strata::core::SessionState ss;
     std::string err;

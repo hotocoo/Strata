@@ -445,6 +445,7 @@ private:
     void loop_rm_comb(std::vector<mtl::Dispatch>& ds, uint32_t mode, const mtl::Buffer& base, const mtl::Buffer& ns, size_t g1, size_t g2, int ntok);
     void loop_pullback(std::vector<mtl::Dispatch>& ds, int ntok);
     void loop_layers(std::vector<mtl::Dispatch>& ds, int Tn, int64_t pos0);
+    void loop_cd(std::vector<mtl::Dispatch>& ds, const mtl::Buffer& ref, int ntok);
 public:
     bool looped() const { return lp_ != nullptr; }
 private:
