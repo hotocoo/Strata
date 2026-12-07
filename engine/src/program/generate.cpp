@@ -222,6 +222,8 @@ void set_batch_slots(int n);   // metal/src/engine/window.cpp: how many --batch 
 #if defined(STRATA_GPU_METAL)  // loop-metal
 void loop_adapter_set(const char* path, int passes);   // metal/src/engine/loop.inc: --loop-adapter
 void loop_coda_set(const char* sel);                  // metal/src/engine/loop.inc: --loop-coda universal|compact
+void loop_pullback_set(const char* spec);             // metal/src/engine/loop.inc: --loop-pullback b2plus|c0,c1,c2,c3
+void taps_block_set(bool on);                         // metal/src/engine/dflash2.inc: --draft-tap block-input
 #endif
 // batch slot b <-> the main sequence: the running state (unless kv_only) and the first `upto` cells of K/V
 bool window_slot_copy_main(bool into_slot, int slot, int64_t upto, bool kv_only, std::string& err);
@@ -1116,6 +1118,7 @@ struct Options {
     std::string loop_coda = "universal";   ///< --loop-coda universal|compact (the dual-coda file)
     std::string loop_adapter;   ///< --loop-adapter FILE: Looped Qwen3.8-Flash-Next recurrent-core adapter (.safetensors + sibling .json), Metal
     int loop_passes = 0;        ///< --loop-passes T (0: the window's default, 2)
+    std::string loop_pullback;  ///< --loop-pullback b2plus|c0,c1,c2,c3: per-stream pullback of the last pass at the coda's entry (empty: off)
 #endif
     int64_t conversation_cache_mib = -1; // host RAM for independent conversations; -1: not given, --serve sizes it from the free RAM (#3493), 0: off
     int conversation_cache_slots = 4;
@@ -1432,6 +1435,7 @@ void usage() {
                  "  --loop-adapter FILE  Looped Qwen3.8-Flash-Next recurrent adapter (.safetensors + optional sibling .json)\n"
                  "  --loop-passes N      recurrent core passes T when --loop-adapter is set (default 2; supports 2..8; 2..3 for the Qwen4 dual-coda file)\n"
                  "  --loop-coda SET      Qwen4-35B-A3B-Loop.safetensors only: universal (Ultra / Balanced / GGUF, default) or compact (the Compact tier)\n"
+                 "  --loop-pullback C    Metal: R = h_T + c_s (h_T - h_{T-1}) per hc stream at the coda's entry: b2plus (the B2+ T=2 fit) or c0,c1,c2,c3\n"
                  "  --loop-cd-omega F    optional ratio-preserving LoopCD-Hidden weight after final pass (default 0.0)\n"
                  "  --loop-cd-thinking   opt-in: gate LoopCD-Hidden to active <think>...</think> spans only\n"
                  "  --loop-cd-think-ids START END  <think> and </think> token IDs (default 248068 248069; implies --loop-cd-thinking)\n"
@@ -4280,6 +4284,7 @@ int main(int argc, char** argv) {
         else if (a == "--loop-adapter") o.loop_adapter = next("--loop-adapter");
         else if (a == "--loop-coda") o.loop_coda = next("--loop-coda");
         else if (a == "--loop-passes") o.loop_passes = std::atoi(next("--loop-passes"));
+        else if (a == "--loop-pullback") o.loop_pullback = next("--loop-pullback");
 #endif
         else if (a == "--conversation-cache-swap-block-mib") {
             const std::string value = next(a.c_str());
@@ -4366,8 +4371,10 @@ int main(int argc, char** argv) {
         else if (a == "--draft-tap") {
             const std::string v = next("--draft-tap");
 #if defined(STRATA_GPU_METAL)
-            if (v != "output") {   // the Metal window writes each layer's completed output itself (metal/src/engine/window.cpp); nothing there takes the block input
-                std::fprintf(stderr, "strata generate: --draft-tap block-input is not implemented on the Metal engine (its taps are the layer's completed output)\n");
+            // the Metal window copies the next layer's attention input itself (dflash2.inc tap_copy): the same tensor as CUDA's `mixed`
+            if (v == "block-input" || v == "block_input" || v == "block") { o.draft_tap_block = true; strata::metal_engine::taps_block_set(true); }
+            else if (v != "output") {
+                std::fprintf(stderr, "strata generate: --draft-tap takes output or block-input\n");
                 return 2;
             }
 #else
@@ -5799,6 +5806,7 @@ int main(int argc, char** argv) {
         if (o.conversation_cache_mib != 0) std::fprintf(stderr, "strata generate: --loop-adapter: conversation cache off\n");
         o.conversation_cache_mib = 0;
         strata::metal_engine::loop_coda_set(o.loop_coda.c_str());
+        strata::metal_engine::loop_pullback_set(o.loop_pullback.c_str());
         strata::metal_engine::loop_adapter_set(o.loop_adapter.c_str(), o.loop_passes);
     }
 #endif
