@@ -191,6 +191,21 @@ extra passes (2712 tokens: 172.6 tok/s, stock 207.8, decode windows 53.0); a res
 there it is read in decode windows. Limits: `--batch` is refused, the conversation cache is off. DFlash2 drafting works with it
 (a tapped core layer is tapped on its last pass): greedy output is the same with and without the drafter.
 
+**Looped-Qwen4-35B-A3B** (sliderforthewin, `ckpt_best_alesha_v3.safetensors` + `.json`, on the `q4_lite` build): the nested
+`loop_config` is read (core 12..28, `delta_rms_match`), the four QSA mixers load and the other core steps pass R through, the 342
+all-zero LoRA pairs of this Phase-A checkpoint are skipped (no work), and the v4 contract's per-stream RMS match of the low-rank deltas
+with tanh gates runs in `loop_rm_comb`.  `--loop-pullback b2plus` (or `c0,c1,c2,c3`, `--loop-passes 2` only) applies HanaLLM's B2+ fit
+R = h2 + c_s (h2 - h1) per hc stream at the coda's entry (decode windows and the streamed prompt; `loop_parity` checks it, c = 0 is
+bit-identical).  Measured (UD-Q6_K_XL abliterated, M4 Max, teacher-forced mean NLL over 1022 tokens each of prose / code / math):
+stock 0.968 / 0.431 / 0.469, T=2 0.964 / 0.428 / 0.473, T=3 0.973 / 0.436 / 0.473, T=2 + b2plus 0.965 / 0.430 / 0.471 - within the noise
+of stock, as the adapter's own multi-seed audit says.  DFlash2 (Qwen4 pack, block-input taps) under T=2 + b2plus: greedy-identical,
+19.2 tok/s against 12.0 without it.
+
+**`--edit-proj FILE`** (Metal, opt-in): rank-1 projections y <- y - a u (u . y) on a layer's mixer or MoE output, the runtime form of the
+weight edit W <- (I - a u u^T) W over every output matrix of that sublayer (experts included).  Lines `LAYER attn|ffn ALPHA VEC.f32`.
+`a = 0` gives byte-identical logits.  `STRATA_METAL_TF=<file>` writes teacher-forced log-probabilities of a prompt's tokens and
+`STRATA_METAL_TF_TAPS=<file>` the DFlash2 tap rows of the same windows, for finding directions.
+
 ## Measured (M5 Max, 128 GB)
 
 **Measured on:** Apple M5 Max, 128 GB, macOS 27.2, Qwen3.8-Flash-Next packs, greedy, 200 generated tokens, Strata engine version

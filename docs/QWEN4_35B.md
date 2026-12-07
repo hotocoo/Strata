@@ -311,9 +311,18 @@ GemmaRMSNorm, immediately before attention, shape [tokens, 2048] - vLLM captures
 (`aux_hidden_state_layers`, qwen4_dflash2_taps.diff).  The CUDA/HIP verifier now has `--draft-tap output|block-input`
 (core/tap_plan.hpp): the default keeps the measured Flash-Next tap exactly, and block-input takes that tensor from
 the verifier's `mixed` buffer of layer `target + 1` and shifts the layer split's per-stage share and slot0 with it.
-The Metal engine refuses the flag (its window writes output taps only).
+The Metal engine takes it too: its window copies the attention input of layer `target + 1` (the same `mixed` row) into the tap slot,
+in decode windows and in both prompt paths (`dflash2.inc` `tap_copy`).
 
-**What still blocks the Qwen4 drafter in Strata's engine (not fixed here):** `Dflash2Drafter::load` refuses the
+**On Metal (M4 Max 64 GB, UD-Q6_K_XL trunk, streamed, 12 GB expert arena):** the drafter's kernels take the pack's geometry
+(16:2 heads run as 4 query groups of 4 heads, 2 per K/V head; `causal 1` in the pack, written by `dflash2_pack.py` from
+`is_causal`, makes the block attention causal inside the 8 rows; `STRATA_DF2_ATTN_MODE` overrides).  `metal/tests/df2_attn_parity.cpp`
+checks both shapes against a double-precision reference.  `--draft dflash2 --draft-model qwen4-dflash2.q8_0.pack --draft-tap block-input
+--draft-fallback none --mtp-draft-vocab <0..248319 int32 file>`: greedy output identical to no drafting on every prompt tried,
+192-token code answer 38.0 tok/s (5.33 tokens a round) against MTP `--spec 3` 27.2 and no drafting 16.7.  A draft-vocabulary subset
+(the packaged 106K list) accepts fewer drafts (4.68 a round, 30.1 tok/s): the RadixArk head covers the whole vocabulary.
+
+**What still blocks the Qwen4 drafter in Strata's CUDA / HIP engine (open PRs #8115, #8177, #7927 port it):** `Dflash2Drafter::load` refuses the
 pack's geometry outright - `NH_ != 32 || NKV_ != 8 || HD_ != 128 || rank_ != 256 || N_ != 2560` - and that is not a
 conservative check: the attention kernel is written for 8 K/V heads x 4 query heads (32 queries) and the ring log's
 activation row is 2560 bytes.  The Qwen4 pack is 16 heads / 2 K/V heads / hidden 2048.  Running it needs a second
