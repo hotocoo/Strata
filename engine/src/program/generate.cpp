@@ -1222,7 +1222,7 @@ struct Options {
     /// --draft dflash2 --draft-model PACK (opt-in, CUDA / HIP): the DFlash2 block drafter for Qwen3.8-Flash-Next (tools/dflash2_pack.py) drafts instead
     /// of the MTP layer, which is not loaded (--draft-fallback mtp loads it too, as the fallback).  Needs --mtp DIR (its draft_vocab.bin), --spec, --draft-model and a native pack; DFlash2 that cannot start is an error unless the fallback is mtp.
     std::string draft, draft_model;
-    /// --draft-tap output|block-input (with --draft dflash2; CUDA / HIP): which tensor of each target layer the pack reads (core/tap_plan.hpp).
+    /// --draft-tap output|block-input (with --draft dflash2; CUDA / HIP / Metal): which tensor of each target layer the pack reads (core/tap_plan.hpp).
     /// output (the default) is the layer's completed output, the mean of the hc streams - every pinned pack (incoai/Flash-Next).  block-input is the
     /// NEXT layer's input, after its hyper-connection mix and per-stream norm and before attention - the RadixArk/Qwen4-DFlash2 and SGLang taps.
     bool draft_tap_block = false;
@@ -1426,7 +1426,7 @@ void usage() {
                  "                       and loads no MTP layer (--draft-fallback mtp keeps it as the fallback) (opt-in, Flash-Next, CUDA / HIP)\n"
                  "  --draft-tap output|block-input  which tensor of each target layer PACK reads (default output: the layer's completed output, the\n"
                  "                       mean of the hc streams, every pinned pack; block-input: the next layer's input after its hyper-connection mix\n"
-                 "                       and per-stream norm, before attention - the RadixArk/Qwen4-DFlash2 tap) (CUDA / HIP)\n"
+                 "                       and per-stream norm, before attention - the RadixArk/Qwen4-DFlash2 tap) (CUDA / HIP / Metal)\n"
                  "  --draft-fallback mtp|none  with --draft dflash2 (default none): none = the MTP layer is not loaded at all, DFlash2 is the only drafter and a DFlash2 that cannot start is an error;\n"
                  "                       mtp = load both, the MTP drafts if DFlash2 cannot start (--draft auto always loads both)\n"
                  "                       (the MTP layer's ~0.9 GiB of VRAM goes to the expert cache; --mtp DIR is still needed for DIR/draft_vocab.bin)\n"

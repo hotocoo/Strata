@@ -313,6 +313,8 @@ public:
     bool taps_enable(const std::vector<int>& layers, std::string& err);
     void taps_set_cb(int64_t first_pos, const std::function<bool(const float*, int64_t, int64_t, std::string&)>& cb) { tap_first_ = first_pos; tap_cb_ = cb; }
     const float* tap_dec_ptr() const { return tap_dec_.as<float>(); }
+    size_t tap_count() const { return taps_on_ ? tap_layers_.size() : 0; }   // STRATA_METAL_TF_TAPS
+    int embd() const { return (int) N; }
     bool tap_deliver(const mtl::Buffer& buf, int rows, int64_t pos0, std::string& err);
     bool tap_deliver_dec(int rows, int64_t pos0, std::string& err) { return tap_deliver(tap_dec_, rows, pos0, err); }
     bool df2_ensure(const std::string& path, std::string& err);
@@ -4190,6 +4192,13 @@ bool prompt_run_rows(const int64_t* tokens, int64_t n, int64_t pos0,
                              (int) (mx - row.begin()));
             }
             if (tf) std::fflush(tf);
+            // STRATA_METAL_TF_TAPS=<path> (with DFlash2's taps on): the window's tap rows appended as float32 [row][tap][n_embd], one per token
+            static const char* tt_path = std::getenv("STRATA_METAL_TF_TAPS");
+            static std::FILE* tt = tt_path ? std::fopen(tt_path, "ab") : nullptr;
+            if (tt && g_window->tap_count() > 0) {
+                std::fwrite(g_window->tap_dec_ptr(), sizeof(float), (size_t) k * g_window->tap_count() * g_window->embd(), tt);
+                std::fflush(tt);
+            }
         }
         if (!g_window->commit(k, err)) return false;
         if (!g_window->tap_deliver_dec(k, pos0 + c, err)) return false;   // DFlash2
