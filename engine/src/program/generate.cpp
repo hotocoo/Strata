@@ -224,6 +224,7 @@ void loop_adapter_set(const char* path, int passes, float cd_omega, bool collaps
 void loop_coda_set(const char* sel);                  // metal/src/engine/loop.inc: --loop-coda universal|compact
 void loop_pullback_set(const char* spec);             // metal/src/engine/loop.inc: --loop-pullback b2plus|c0,c1,c2,c3
 void taps_block_set(bool on);                         // metal/src/engine/dflash2.inc: --draft-tap block-input
+void df2_vocab_set(const std::string& path);          // metal/src/engine/dflash2.inc: the draft vocabulary of a bind the prompt's taps trigger
 #endif
 // batch slot b <-> the main sequence: the running state (unless kv_only) and the first `upto` cells of K/V
 bool window_slot_copy_main(bool into_slot, int slot, int64_t upto, bool kv_only, std::string& err);
@@ -8971,6 +8972,9 @@ int main(int argc, char** argv) {
                 };
                 if (df2.load(o.draft_model, multi_gpu && last_st != nullptr && !df2_first ? last_st->dev : 0, err) && df2_matches_target(err)) {
                     use_df2 = true;
+#if defined(STRATA_GPU_METAL)
+                    strata::metal_engine::df2_vocab_set(df2_vocab_path());
+#endif
                     // --draft-tap block-input reads the NEXT layer's input, so every pack tap needs a layer after it; the drafter allocated a landing row
                     // for each tap and the verifier must keep exactly those (core/tap_plan.hpp).  A pack whose last target layer is the model's last-but-one
                     // cannot be served this way: said once, and the start ends rather than the drafter silently reading a stale tap row.

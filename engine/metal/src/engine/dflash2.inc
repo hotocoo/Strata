@@ -30,7 +30,7 @@ bool Window::taps_enable(const std::vector<int>& layers, std::string& err) {
     for (size_t i = 0; i < layers.size(); ++i) {
         // block-input (core/tap_plan.hpp): pack target t is read at the input of layer t + 1, so t must leave a layer after it
         const int l = tap_block_ ? layers[i] + 1 : layers[i];
-        if (layers[i] < 0 || l >= G_NL) { err = "metal taps: layer " + std::to_string(layers[i]) + " is out of range"; return false; }
+        if (layers[i] < 0 || layers[i] >= G_NL - 1) { err = "metal taps: layer " + std::to_string(layers[i]) + " is out of range"; return false; }
         tap_slot_[l] = (int) i;
     }
     {
@@ -148,6 +148,7 @@ struct Window::Df2 {
 
 namespace {
 std::string g_df2_path;
+std::string g_df2_vocab_path;   // df2_vocab_set
 
 // reads the DF2P header + index; fills the config and the tensor table (offsets are from the end of the index)
 bool df2_read_index(const std::string& path, std::vector<int>& taps, std::map<std::string, gguf::Tensor>& ten, uint64_t& total,
@@ -1063,6 +1064,10 @@ bool Window::df2_context_ptr(const float* taps, int64_t n, int64_t pos0, std::st
     return df2_context(df2_stage_, 0, n, pos0, err);
 }
 
+// the draft vocabulary the start resolved (generate.cpp df2_vocab_path): the prompt's taps can bring the drafter up before bind(), and that
+// early bind must take the same head rows (it took the MTP's / the packaged subset, whatever --mtp-draft-vocab said)
+void df2_vocab_set(const std::string& path) { g_df2_vocab_path = path; }
+
 }  // namespace strata::metal_engine
 
 // ---- core::Dflash2Drafter on Metal: the class of include/strata/core/dflash2.hpp, backed by the Window above.  load() reads the pack's index (the
@@ -1107,7 +1112,7 @@ bool Dflash2Drafter::context(const float* taps, int64_t n, int64_t pos0, std::st
     strata::metal_engine::Window* w = strata::metal_engine::g_window;
     if (w == nullptr) { err = "dflash2: not bound"; return false; }
     if (!bound_) {   // the prompt's taps arrive before bind() (CUDA loads the weights in load()): bring the pack up now, over the MTP's draft vocabulary
-        if (!w->df2_ensure(g_df2_pack_path, err) || !w->df2_bind("", err)) return false;
+        if (!w->df2_ensure(g_df2_pack_path, err) || !w->df2_bind(strata::metal_engine::g_df2_vocab_path, err)) return false;
         vram_ = w->df2_bytes();
         bound_ = true;
     }

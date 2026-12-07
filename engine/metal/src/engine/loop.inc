@@ -162,6 +162,8 @@ bool Window::loop_open(std::string& err) {
                 return false;
             }
         }
+        if (L.T != 2) { err = "loop adapter: --loop-pullback was fitted for --loop-passes 2 (it extrapolates pass 2 against pass 1)"; return false; }
+        if (g_loop_collapse) { err = "loop adapter: --loop-pullback needs pass 1's output: not with --loop-collapse"; return false; }
         L.pull = true;
     }
     for (int l = L.core_start; l < L.core_end; ++l) (l % G_QI == G_QI - 1 ? L.nqc : L.ngc)++;
@@ -480,7 +482,7 @@ void Window::loop_gnorm(std::vector<mtl::Dispatch>& ds, const mtl::Buffer& x, si
 void Window::loop_entry(std::vector<mtl::Dispatch>& ds, int p, int ntok) {
     LoopA& L = *lp_;
     if (L.dual) {   // every extra pass restarts from the core's input state (the trainer's R_entries[12])
-        loop_copy(ds, L.anchor, R_, ntok);
+        loop_copy(ds, L.anchor, loop_R(), ntok);
         return;
     }
     struct { uint32_t n_embd, hc, hc_dim, rank; float eps; } a{N, HC, (uint32_t) (HC * N), (uint32_t) L.entry_rank, eps_};
@@ -514,7 +516,7 @@ void Window::loop_mixer(std::vector<mtl::Dispatch>& ds, int p, int step, int nto
         nb_ = false;
         mtl::Dispatch n1;
         n1.p = P(L.lib, "loop_dual_norm", {}, "loop_dual_norm");
-        n1.args = {mtl::Arg::B(R_), mtl::Arg::B(L.mprev), mtl::Arg::B(L.W, m.norm), mtl::Arg::B(L.ns), mtl::Arg::V(da)};
+        n1.args = {mtl::Arg::B(loop_R()), mtl::Arg::B(L.mprev), mtl::Arg::B(L.W, m.norm), mtl::Arg::B(L.ns), mtl::Arg::V(da)};
         n1.grid[0] = 1; n1.grid[1] = (uint32_t) ntok; n1.tg[0] = 256;
         push(ds, n1);
         mtl::Dispatch d1, ds1, d2;
@@ -529,8 +531,8 @@ void Window::loop_mixer(std::vector<mtl::Dispatch>& ds, int p, int step, int nto
         ds1.grid[0] = (nsil + 255) / 256; ds1.tg[0] = 256;
         push(ds, ds1);
         d2.p = P(L.lib, "loop_mix_comb", {}, "loop_mix_comb");
-        d2.args = {mtl::Arg::B(R_), mtl::Arg::B(L.tmp), mtl::Arg::B(L.W, m.b), mtl::Arg::B(L.W, m.g[(size_t) p - 1]),
-                   mtl::Arg::B(L.W, m.dk[(size_t) p - 1]), mtl::Arg::B(R_), mtl::Arg::V(a)};
+        d2.args = {mtl::Arg::B(loop_R()), mtl::Arg::B(L.tmp), mtl::Arg::B(L.W, m.b), mtl::Arg::B(L.W, m.g[(size_t) p - 1]),
+                   mtl::Arg::B(L.W, m.dk[(size_t) p - 1]), mtl::Arg::B(loop_R()), mtl::Arg::V(a)};
         d2.grid[0] = (uint32_t) (HC * N + 255) / 256; d2.grid[1] = (uint32_t) ntok; d2.tg[0] = 256;
         push(ds, d2);
         return;
@@ -546,7 +548,7 @@ void Window::loop_mixer(std::vector<mtl::Dispatch>& ds, int p, int step, int nto
     push(ds, d1);
     if (L.drm) {   // acc RMS-matched to R's own stream RMS
         loop_proj_b(ds, m.b, L.mixer_rank, L.na, ntok);
-        loop_rm_comb(ds, 1, R_, L.ns, m.g[(size_t) p - 1], m.dk[(size_t) p - 1], ntok);
+        loop_rm_comb(ds, 1, loop_R(), L.ns, m.g[(size_t) p - 1], m.dk[(size_t) p - 1], ntok);
         return;
     }
     d2.p = P(L.lib, "loop_mix_comb", {}, "loop_mix_comb");
@@ -574,7 +576,7 @@ void Window::loop_rm_comb(std::vector<mtl::Dispatch>& ds, uint32_t mode, const m
     mtl::Dispatch d;
     d.p = P(L.lib, "loop_rm_comb", {}, "loop_rm_comb");
     d.args = {mtl::Arg::B(base), mtl::Arg::B(ns), mtl::Arg::B(L.rms), mtl::Arg::B(L.na), mtl::Arg::B(L.W, g1), mtl::Arg::B(L.W, g2),
-              mtl::Arg::B(R_), mtl::Arg::V(a), mtl::Arg::V(mode)};
+              mtl::Arg::B(loop_R()), mtl::Arg::V(a), mtl::Arg::V(mode)};
     d.grid[0] = HC; d.grid[1] = (uint32_t) ntok; d.tg[0] = 256;
     push(ds, d);
 }
@@ -585,7 +587,7 @@ void Window::loop_pullback(std::vector<mtl::Dispatch>& ds, int ntok) {
     struct { float c[4]; } c{{L.pull_c[0], L.pull_c[1], L.pull_c[2], L.pull_c[3]}};
     mtl::Dispatch d;
     d.p = P(L.lib, "loop_pullback", {}, "loop_pullback");
-    d.args = {mtl::Arg::B(R_), mtl::Arg::B(L.mprev), mtl::Arg::V(a), mtl::Arg::V(c)};
+    d.args = {mtl::Arg::B(loop_R()), mtl::Arg::B(L.mprev), mtl::Arg::V(a), mtl::Arg::V(c)};
     d.grid[0] = (uint32_t) (HC * N + 255) / 256; d.grid[1] = (uint32_t) ntok; d.tg[0] = 256;
     nb_ = false;
     push(ds, d);
@@ -679,6 +681,7 @@ void Window::loop_prompt(std::vector<mtl::Dispatch>& ds, const std::function<voi
         if (p == 1 && L.m0.ptr) loop_copy(ds, L.mprev, L.m0, T);
         if (p == L.T - 1 && g_loop_omega != 0.0f) loop_cd(ds, L.m0.ptr ? L.m0 : L.mprev, T);
     }
+    if (L.pull) loop_pullback(ds, T);
     pass_ = 0;
     for (int l = L.core_end; l < G_NL; ++l) body(l);
     lR_ = nullptr;

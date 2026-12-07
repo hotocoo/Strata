@@ -4134,7 +4134,10 @@ bool prompt_run_rows(const int64_t* tokens, int64_t n, int64_t pos0,
     static const bool windows_env = std::getenv("STRATA_METAL_PROMPT") && std::string(std::getenv("STRATA_METAL_PROMPT")) == "window";
     // shortcut: a looped core (--loop-adapter) on a resident Mac reads its prompt in decode windows (MAXT rows each, slower):
     // the prompt chain (prompt_chain.inc) has no extra passes; the streamed prompt GEMMs (prompt_chunk) have them
-    const bool windows = windows_env || (g_window->looped() && !g_window->streaming());
+    // STRATA_METAL_TF=<path> (measurement): the prompt in decode windows with the head on, and every row's log-probability of the
+    // prompt's own next token appended to <path> ("position<TAB>token<TAB>logprob<TAB>argmax"): teacher-forced scoring of a token list
+    static const char* tf_path = std::getenv("STRATA_METAL_TF");
+    const bool windows = windows_env || tf_path != nullptr || (g_window->looped() && !g_window->streaming());
     static const int64_t min_rows = std::getenv("STRATA_METAL_PROMPT_MIN") ? std::atoll(std::getenv("STRATA_METAL_PROMPT_MIN")) : 32;
     if (!windows && !g_window->streaming() && n >= min_rows) return g_window->prompt(tokens, n, pos0, on_chunk, err);
     if (!windows && g_window->streaming()) {
@@ -4160,7 +4163,22 @@ bool prompt_run_rows(const int64_t* tokens, int64_t n, int64_t pos0,
     for (int64_t c = 0; c < n; c += MAXT) {
         const int k = (int) std::min<int64_t>(MAXT, n - c);
         for (int i = 0; i < k; ++i) tk[i] = (int32_t) tokens[c + i];
-        if (!g_window->run(k, tk, pos0 + c, false, out, err) || !g_window->commit(k, err)) return false;
+        if (!g_window->run(k, tk, pos0 + c, tf_path != nullptr, out, err)) return false;
+        if (tf_path != nullptr) {
+            static std::FILE* tf = std::fopen(tf_path, "ab");
+            std::vector<float> row((size_t) g_window->vocab());
+            for (int i = 0; i < k && c + i + 1 < n && tf; ++i) {
+                if (!g_window->copy_logits(i, row.data())) { err = "STRATA_METAL_TF: the logits copy failed"; return false; }
+                const auto mx = std::max_element(row.begin(), row.end());
+                double sum = 0.0;
+                for (float v : row) sum += std::exp((double) v - *mx);
+                const int32_t tgt = (int32_t) tokens[c + i + 1];
+                std::fprintf(tf, "%lld\t%d\t%.6f\t%d\n", (long long) (pos0 + c + i), tgt, (double) row[(size_t) tgt] - *mx - std::log(sum),
+                             (int) (mx - row.begin()));
+            }
+            if (tf) std::fflush(tf);
+        }
+        if (!g_window->commit(k, err)) return false;
         if (!g_window->tap_deliver_dec(k, pos0 + c, err)) return false;   // DFlash2
         if (on_chunk && !on_chunk(nullptr, k, pos0 + c, err)) return false;
     }

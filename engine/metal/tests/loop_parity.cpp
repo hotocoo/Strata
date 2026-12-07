@@ -233,6 +233,7 @@ int main() {
         struct { float c[4]; } z{{0, 0, 0, 0}};
         run("loop_pullback", {mtl::Arg::B(R), mtl::Arg::B(m), mtl::Arg::V(ha), mtl::Arg::V(z)}, HD / 256, NT);
         check(std::memcmp(R.ptr, x.data(), x.size() * 4) == 0, "loop_pullback with c = 0 leaves R bit-identical");
+    }
     // ---- LoopCD-Hidden, in place: b = c + w (c - ref), out = b * rms(c) / rms(b) per (row, stream)
     {
         const float omega = 0.15f;
