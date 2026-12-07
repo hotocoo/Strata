@@ -253,6 +253,7 @@ bool loop_adapter_wanted();   // loop.inc: --loop-adapter given
 void loop_coda_set(const char* sel);   // loop.inc: --loop-coda universal|compact
 void loop_pullback_set(const char* spec);   // loop.inc: --loop-pullback b2plus|c0,c1,c2,c3
 void taps_block_set(bool on);               // dflash2.inc: --draft-tap block-input
+void edit_proj_set(const char* path);       // edit.inc: --edit-proj FILE
 
 class Window {
 public:
@@ -447,6 +448,13 @@ private:
     void loop_proj_b(std::vector<mtl::Dispatch>& ds, size_t b_off, int rank, const mtl::Buffer& out, int ntok);
     void loop_rm_comb(std::vector<mtl::Dispatch>& ds, uint32_t mode, const mtl::Buffer& base, const mtl::Buffer& ns, size_t g1, size_t g2, int ntok);
     void loop_pullback(std::vector<mtl::Dispatch>& ds, int ntok);
+    // --edit-proj (edit.inc): y <- y - alpha u (u . y) on sublayer outputs; sub 0 = the mixer (attention / GDN), 1 = the MoE
+    struct EditSite { uint32_t off = 0, k = 0; };
+    std::map<int, EditSite> edit_sites_;   // key layer * 2 + sub
+    mtl::Buffer edit_u_, edit_a_;
+    int edit_lib_ = -1;
+    bool edit_open(std::string& err);
+    void edit_apply(std::vector<mtl::Dispatch>& ds, int l, int sub, const mtl::Buffer& y, int ntok);
     void loop_layers(std::vector<mtl::Dispatch>& ds, int Tn, int64_t pos0);
     void loop_prompt(std::vector<mtl::Dispatch>& ds, const std::function<void(int)>& body, const std::function<void(int)>& mat,
                      const mtl::Buffer& R, int T);
@@ -938,6 +946,7 @@ bool Window::init(const strata::core::ModelGeometry& g, strata::core::SessionSta
         if (sx_on_) lsx_ = cx_->compile({"sk_codes.metal", "q4m_moe.metal"}, "");
     }
     if (loop_adapter_wanted() && !loop_open(err)) return false;
+    if (!edit_open(err)) return false;
 
     const int MAXC = (int) std::max<int64_t>(4096, (max_cells + 64) / 4 * 4 + 64), MB = MAXC / 4 + 2;
     max_cells_ = MAXC;
@@ -1476,6 +1485,7 @@ void Window::layer(std::vector<mtl::Dispatch>& ds, int l, int ntok, int64_t pos0
         loop_lora(ds, l, kQsaO, XQ_.b, G_QOUT, bo_, 0, N, ntok);
         loop_lora(ds, l, kAttn, XA_.b, N, bo_, 0, N, ntok);
     }
+    edit_apply(ds, l, 0, bo_, ntok);
     // ---- the MoE
     gr_read(ds, b + "hc_ffn", true, XF_, false, ntok);
     act_rot(ds, XF_, N, ntok);
@@ -1715,6 +1725,7 @@ void Window::layer(std::vector<mtl::Dispatch>& ds, int l, int ntok, int64_t pos0
         push(ds, d);
     }
     loop_lora(ds, l, kMlp, XF_.b, N, bo_, 0, N, ntok);   // (strata_dual_coda_loop_v1: the MoE input to the MoE output)
+    edit_apply(ds, l, 1, bo_, ntok);
     if (taps_on_ && !tap_block_ && tap_slot_[l] >= 0 && loop_tap_here(l)) tap_dispatch(ds, l, R_, bo_, inj_[cur_inj_], tap_dec_, ntok);   // DFlash2: the layers completed output (dflash2.inc)
 }
 
@@ -3680,6 +3691,7 @@ bool Window::prompt_chunk(const int32_t* tokens, int Tn, int64_t pos0, std::stri
             // layer 0's attention write applied to R happens in the FFN read below; the PLE block comes after the FFN
         }
         // ---- the MoE
+        edit_apply(ds, l, 0, p.bo, T);
         hc_read(b + "hc_ffn", true);
         const gguf::Tensor &tr = TN(b + "ffn_gate_inp.weight"), &tsg = TN(b + "ffn_gate_inp_shexp.weight"),
                            &tg_ = TN(b + "ffn_gate_shexp.weight"), &tu_ = TN(b + "ffn_up_shexp.weight"),
@@ -3777,6 +3789,7 @@ bool Window::prompt_chunk(const int32_t* tokens, int Tn, int64_t pos0, std::stri
         const uint32_t oa[2] = {(uint32_t) T, N};
         D(PP(p.lib, "moe_out"), {mtl::Arg::B(p.yr), mtl::Arg::B(p.ys), mtl::Arg::B(p.sgv), mtl::Arg::B(p.bo), mtl::Arg::V(oa)},
           (T * N + 255) / 256, 1, 256);
+        edit_apply(ds, l, 1, p.bo, T);
         if (taps_on_ && !tap_block_ && tap_slot_[l] >= 0 && loop_tap_here(l)) tap_dispatch(ds, l, p.R, p.bo, p.inj[ci], tap_pro_buf(std::max(p.MT, T) + MAXT), T);   // DFlash2
         if (l == 0 && ple_on_) {
             // layer 0's FFN write applied to R, then the PLE block (as the window, for T rows)
@@ -4200,6 +4213,7 @@ bool mtp_draft(int T, const int32_t* tokens, int64_t p, int a, int max_steps, in
 #include "prompt_chain.inc"
 #include "loop.inc"
 #include "dflash2.inc"
+#include "edit.inc"
 
 }  // namespace strata::metal_engine
 namespace strata::gpu { void* host_view(const void* device_pointer); }

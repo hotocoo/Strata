@@ -225,6 +225,7 @@ void loop_coda_set(const char* sel);                  // metal/src/engine/loop.i
 void loop_pullback_set(const char* spec);             // metal/src/engine/loop.inc: --loop-pullback b2plus|c0,c1,c2,c3
 void taps_block_set(bool on);                         // metal/src/engine/dflash2.inc: --draft-tap block-input
 void df2_vocab_set(const std::string& path);          // metal/src/engine/dflash2.inc: the draft vocabulary of a bind the prompt's taps trigger
+void edit_proj_set(const char* path);                 // metal/src/engine/edit.inc: --edit-proj FILE
 #endif
 // batch slot b <-> the main sequence: the running state (unless kv_only) and the first `upto` cells of K/V
 bool window_slot_copy_main(bool into_slot, int slot, int64_t upto, bool kv_only, std::string& err);
@@ -1443,6 +1444,7 @@ void usage() {
                  "  --loop-passes N      recurrent core passes T when --loop-adapter is set (default 2; supports 2..8; 2..3 for the Qwen4 dual-coda file)\n"
                  "  --loop-coda SET      Qwen4-35B-A3B-Loop.safetensors only: universal (Ultra / Balanced / GGUF, default) or compact (the Compact tier)\n"
                  "  --loop-pullback C    Metal: R = h_T + c_s (h_T - h_{T-1}) per hc stream at the coda's entry: b2plus (the B2+ T=2 fit) or c0,c1,c2,c3\n"
+                 "  --edit-proj FILE     Metal: rank-1 projections y <- y - a u (u . y) on sublayer outputs (lines LAYER attn|ffn ALPHA VEC.f32)\n"
                  "  --loop-cd-omega F    optional ratio-preserving LoopCD-Hidden weight after final pass (default 0.0)\n"
                  "  --loop-cd-thinking   opt-in: gate LoopCD-Hidden to active <think>...</think> spans only\n"
                  "  --loop-cd-think-ids START END  <think> and </think> token IDs (default 248068 248069; implies --loop-cd-thinking)\n"
@@ -4292,6 +4294,7 @@ int main(int argc, char** argv) {
         else if (a == "--loop-coda") o.loop_coda = next("--loop-coda");
         else if (a == "--loop-passes") o.loop_passes = std::atoi(next("--loop-passes"));
         else if (a == "--loop-pullback") o.loop_pullback = next("--loop-pullback");
+        else if (a == "--edit-proj") strata::metal_engine::edit_proj_set(next("--edit-proj"));
         else if (a == "--loop-cd-omega") o.loop_cd_omega = std::strtof(next("--loop-cd-omega"), nullptr);
         else if (a == "--loop-collapse") o.loop_collapse = true;
         else if (a == "--loop-lora-scale") o.loop_lora_scale = std::strtof(next("--loop-lora-scale"), nullptr);

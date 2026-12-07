@@ -33,6 +33,8 @@ inline MslLib lib_sample() { return {{"sample.metal"}, kNoQuantHeader}; }
 inline MslLib lib_ple(const std::string& engine_dir) { return {{engine_dir + "/ple.metal"}, kNoQuantHeader}; }
 // the looped recurrent core (--loop-adapter, loop.inc)
 inline MslLib lib_loop(const std::string& engine_dir) { return {{engine_dir + "/loop.metal"}, kNoQuantHeader}; }
+// --edit-proj (edit.inc): rank-1 projections on sublayer outputs
+inline MslLib lib_edit(const std::string& engine_dir) { return {{engine_dir + "/edit.metal"}, kNoQuantHeader}; }
 // the MTP draft layer
 inline MslLib lib_mtp(const std::string& engine_dir) { return {{engine_dir + "/mtp.metal"}, kNoQuantHeader}; }
 inline MslLib lib_mtp_chain(const std::string& engine_dir) { return {{"quant.metal", "units.metal", engine_dir + "/mtp_chain.metal"}, ""}; }
