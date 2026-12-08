@@ -1421,6 +1421,8 @@ void usage() {
                  "  --loop-cd-omega F    LoopCD-Hidden on the core's last pass, against pass 0's output (default 0 = off)\n"
                  "  --loop-collapse      the core once, as the adapter's last pass (pass 0's core skipped): stock speed\n"
                  "  --loop-lora-scale S  the adapter's LoRA deltas times S (default 1, as trained; 0: no LoRAs)\n"
+                 "  --loop-pullback C    Metal: R = h_T + c_s (h_T - h_{T-1}) per hc stream at the coda's entry: b2plus (the B2+ T=2 fit) or c0,c1,c2,c3\n"
+                 "  --edit-proj FILE     Metal: rank-1 projections y <- y - a u (u . y) on sublayer outputs (lines LAYER attn|ffn ALPHA VEC.f32)\n"
 #endif
                  "  --draft mtp|dflash2  the draft source (default mtp); dflash2 needs --draft-model PACK (tools/dflash2_pack.py)\n"
                  "                       and loads no MTP layer (--draft-fallback mtp keeps it as the fallback) (opt-in, Flash-Next, CUDA / HIP)\n"
@@ -1443,8 +1445,6 @@ void usage() {
                  "  --loop-adapter FILE  Looped Qwen3.8-Flash-Next recurrent adapter (.safetensors + optional sibling .json)\n"
                  "  --loop-passes N      recurrent core passes T when --loop-adapter is set (default 2; supports 2..8; 2..3 for the Qwen4 dual-coda file)\n"
                  "  --loop-coda SET      Qwen4-35B-A3B-Loop.safetensors only: universal (Ultra / Balanced / GGUF, default) or compact (the Compact tier)\n"
-                 "  --loop-pullback C    Metal: R = h_T + c_s (h_T - h_{T-1}) per hc stream at the coda's entry: b2plus (the B2+ T=2 fit) or c0,c1,c2,c3\n"
-                 "  --edit-proj FILE     Metal: rank-1 projections y <- y - a u (u . y) on sublayer outputs (lines LAYER attn|ffn ALPHA VEC.f32)\n"
                  "  --loop-cd-omega F    optional ratio-preserving LoopCD-Hidden weight after final pass (default 0.0)\n"
                  "  --loop-cd-thinking   opt-in: gate LoopCD-Hidden to active <think>...</think> spans only\n"
                  "  --loop-cd-think-ids START END  <think> and </think> token IDs (default 248068 248069; implies --loop-cd-thinking)\n"
