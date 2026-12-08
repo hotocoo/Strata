@@ -184,7 +184,16 @@ mixer gates are about 1%, so pass 0's output reaches the last pass only at that 
 Measured on an M4 Max 64 GB, streamed IQ3_S (abliterated GSQ-RCO), greedy, thinking mode, DFlash2, 15 AIME 2025 problems, 12000-token
 cap: stock 15/15 correct, collapse 13/15 (two still reasoning at the cap), T=2 13/15 (two wrong answers), T=2 with
 `--loop-cd-omega 0.15` 13/15 (two wrong, 38.5K tokens / 822 s on the 12). `--loop-collapse --loop-lora-scale 0.5` (the LoRA deltas at half
-strength): 13/15 (two wrong), 36.4K tokens / 627 s on the 12, the only arm faster than stock there. On the 12 not-first-3 problems:
+strength): 13/15 (two wrong), 36.4K tokens / 627 s on the 12, faster than stock there. `--loop-collapse --loop-lora-scale 0.25`: 15/15 correct, 42.9K tokens and about 741 s of
+decode on the 15 against stock's 50.7K and about 826 s (-15% tokens, -10% time, same answers). On all 30 AIME 2025 problems
+(12000-token cap): stock 22/30, collapse + 0.25 24/30. It solved two that stock missed (I-10, I-13) and missed none that stock
+solved; 165K tokens against 177K (-7%), decode time about the same (-2%). With a 24000-token cap on the problems that hit 12000:
+stock 26/30, collapse + 0.25 27/30 (it solves I-10 and I-13 that stock misses, stock solves I-11 that it does not), and on those
+hard problems it thinks longer (143K against 114K tokens on the six). At this sample size the two are not distinguishable.
+Held out (the 0.25 was chosen on AIME 2025), AIME 2024, 12000-token cap: stock 23/30 in 3053 s, collapse + 0.25 22/30 in 3228 s.
+Over the 60 problems the setting wins 3 that stock loses and loses 2 that stock wins: no measurable gain in accuracy or speed. A per-group search (each of seven LoRA / gate groups off or doubled,
+on 10 AIME 2024 problems) found output projections at 2x saving 39% of the tokens there; on all 30 AIME 2025 (not searched)
+it scored 21/30 against stock's 22/30. No setting of this checkpoint has beaten stock on problems it was not tuned on. On the 12 not-first-3 problems:
 stock 42.3K tokens in 698 s of decode, collapse 46.2K in 773 s, T=2 37.1K in 793 s. Fewer tokens on most problems did not pay for the
 lost answers or, for T=2, the slower decode. On a streamed Mac the prompt runs on the prompt GEMMs with the
 extra passes (2712 tokens: 172.6 tok/s, stock 207.8, decode windows 53.0); a resident Mac's prompt chain has no extra passes, so
