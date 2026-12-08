@@ -1089,6 +1089,11 @@ bool Dflash2Drafter::load(const std::string& pack_path, int device, std::string&
     if (!strata::metal_engine::df2_read_index(pack_path, taps, ten, total, data_off, cfg, err)) return false;
     taps_ = taps;
     if (cfg.count("mask_token")) mask_token_ = std::atoi(cfg["mask_token"].c_str());
+    // the pack's own shape, not the Flash-Next defaults of core/dflash2.hpp: generate.cpp checks n_embd() against the target before the
+    // window opens the pack (a Qwen4 pack is 2048 wide, and read as 2560 it was refused at the start)
+    const auto geti = [&](const char* k, int& v) { if (cfg.count(k)) v = std::atoi(cfg[k].c_str()); };
+    geti("hidden", N_); geti("layers", L_); geti("heads", NH_); geti("kv_heads", NKV_); geti("head_dim", HD_);
+    geti("inter", I_); geti("window", window_); geti("conv_group", group_); geti("rank", rank_);
     g_df2_pack_path = pack_path;
     return true;
 }
