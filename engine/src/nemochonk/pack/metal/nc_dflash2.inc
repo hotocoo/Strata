@@ -334,7 +334,7 @@ uint32_t df_copy(uint32_t want, int32_t* out) {
 
 uint32_t df_depth(uint32_t max_k) {
     const double det = df.n * df.skk - df.sk * df.sk;
-    const double row_ms = det > 1e-6 ? std::max(0.0, (df.n * df.skv - df.sk * df.sv) / det) : 0.0, pace = df.ms > 0 ? df.tok / df.ms : 0.0;
+    const double row_ms = det > 1e-6 ? std::max(0.0, (df.n * df.skv - df.sk * df.sv) / det) : df.sv / std::max(1.0, df.sk + df.n), pace = df.ms > 0 ? df.tok / df.ms : 0.0;
     const float* p = (const float*)[df.prob contents];
     double all = p[0];
     uint32_t k = 1;
