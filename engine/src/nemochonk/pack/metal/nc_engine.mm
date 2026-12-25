@@ -2888,6 +2888,7 @@ struct Engine {
     void mtp_reset_ring(uint32_t pos_lo = 0u) { mtp_mpos_lo = pos_lo; }
 
     void mtp_begin_request(const int* prompt, uint32_t n) {
+        if (df.ok) df_history(prompt, n);
         if (!mtp_ok || !mtp_use_proxy) return;
         for (uint32_t i = 0; i < PROXY_CTX; ++i) {
             if (proxy_ctx_ids[i] >= 0) {
@@ -2914,6 +2915,7 @@ struct Engine {
     }
 
     void mtp_note_tokens(const int* toks, uint32_t n) {
+        if (df.ok) df.hist.insert(df.hist.end(), toks, toks + n);
         if (!mtp_ok || !mtp_use_proxy) return;
         for (uint32_t i = 0; i < n; ++i) {
             const int tok = toks[i];
@@ -3626,6 +3628,7 @@ static void run_spec(Engine& eng, const std::string& name, const std::vector<int
         const int* d = (const int*)[eng.IDS contents];
         uint32_t m = 0;
         while (m < ak && d[m + 1] == g[m]) ++m;
+        eng.df_result(m, ak);
         if (!eng.df.ok && getenv("NC_SPEC_DEBUG")) {
             const float* hm = (const float*)[eng.HM contents];
             const float* u0 = (const float*)[eng.U0 contents];
@@ -4285,7 +4288,7 @@ static int run_serve_protocol(Engine& eng, uint32_t ctx, int eos_id, const std::
         }
         // drafting needs the drafter's cache in step with the conversation cache (fresh request, or a resume right after a
         // spec request); sampled requests and requests that do not fit the verify rows run plain
-        const bool use_spec = spec_on && !spec_force_off && greedy && !prefill_only && max_new > 0 &&
+        const bool use_spec = spec_on && !spec_force_off && (greedy || eng.df.ok) && !prefill_only && max_new > 0 &&
                               uint64_t(n) + uint64_t(max_new) + spec_k + 2 < uint64_t(ctx) &&
                               (reused == 0 || (ss_.valid && ss_.next == reused));
         if (!use_spec) ss_.valid = false;
@@ -4365,8 +4368,9 @@ static int run_serve_protocol(Engine& eng, uint32_t ctx, int eos_id, const std::
             finish = "stopped";
         } else if (prefill_only || max_new <= 0) {
             finish = prefill_only ? "stop" : "length";
-        } else if (greedy) {
+        } else if (greedy || use_spec) {
             const double td0 = now_s();
+            Rng rng(sc.has_seed ? sc.seed : nc_metal_random_seed());
             int acc_total = 0, drafted = 0, rounds = 0;
             // emit one token; true when the request is over
             auto emit = [&](int t) -> bool {
@@ -4419,12 +4423,12 @@ static int run_serve_protocol(Engine& eng, uint32_t ctx, int eos_id, const std::
                 for (int i = 0; i < g; ++i) cached.push_back(E[i]);  // the inputs of the steps that ran
                 eng.tok_slot = 0;
             };
-            int cur = ((const int*)[eng.OUTTOK contents])[0];
+            int cur = greedy ? ((const int*)[eng.OUTTOK contents])[0] : sample_token((const float*)[eng.LOGITS contents], sc, rng);
             if (!use_spec) {
                 if (!emit(cur)) run_plain(cur, pos);
             } else {
                 const uint32_t k = spec_k;
-                if (reused == 0) eng.mtp_begin_request(ids.data(), n);
+                if (reused == 0 || eng.df.ok) eng.mtp_begin_request(ids.data(), n);
                 else eng.mtp_note_tokens(ids.data() + reused, n - reused);
                 uint32_t Lm = ss_.Lm, ppos = n, Tc = ss_.Tc;
                 ((int*)[eng.IDSM contents])[0] = cur;
@@ -4449,10 +4453,10 @@ static int run_serve_protocol(Engine& eng, uint32_t ctx, int eos_id, const std::
                     const int* g = (const int*)[eng.OUTTOK contents];
                     const int* d = (const int*)[eng.IDS contents];
                     uint32_t m = 0;
-                    while (m < ak && d[m + 1] == g[m]) ++m;
                     int E[8];
-                    for (uint32_t j = 0; j < m; ++j) E[j] = d[j + 1];
-                    E[m] = g[m];
+                    auto pick = [&](uint32_t j) { return greedy ? g[j] : sample_token((const float*)[eng.LOGITS contents] + size_t(j) * 262144, sc, rng); };
+                    while ((E[m] = pick(m)), m < ak && d[m + 1] == E[m]) ++m;
+                    eng.df_result(m, ak);
                     ++rounds;
                     drafted += int(ak);
                     acc_total += int(m);
@@ -4474,7 +4478,7 @@ static int run_serve_protocol(Engine& eng, uint32_t ctx, int eos_id, const std::
                     cur = E[e - 1];
                     memcpy([eng.IDSM contents], E, e * 4);
                     ((uint32_t*)[eng.MBUF contents])[0] = (e - 1 < ak) ? (e - 1) : 0xFFFFFFFFu;
-                    if (!fin && win_r >= 24) {
+                    if (!fin && greedy && win_r >= 24) {
                         if (1.0 + double(win_a) / win_r < spec_min_tpr) { backoff = true; break; }
                         win_r = win_a = 0;
                     }
@@ -4531,7 +4535,7 @@ int main(int argc, char** argv) {
     int gen = 16;
     uint32_t ctx = 32768;
     bool all_logits = false;
-    std::string trace_path, bench_name; int max_blocks = 1000; uint32_t gemm_min = 16, bench_m = 512, fuse_max = 8, draft_k = 2; std::string spec_pack; bool no_mps = false, no_mpp = false, no_pipe = false, no_spec = false; std::string golden_in, golden_out; bool serve = false; int eos_id = 2; int prefix_cache_arg = 1, max_ckpts_arg = 16, conv_cache_mib_arg = 0, conv_cache_slots_arg = 12, conv_cache_min_tokens_arg = 1024;
+    std::string trace_path, bench_name; int max_blocks = 1000; uint32_t gemm_min = 16, bench_m = 512, fuse_max = 8, draft_k = 0; std::string spec_pack; bool no_mps = false, no_mpp = false, no_pipe = false, no_spec = false; std::string golden_in, golden_out; bool serve = false; int eos_id = 2; int prefix_cache_arg = 1, max_ckpts_arg = 16, conv_cache_mib_arg = 0, conv_cache_slots_arg = 12, conv_cache_min_tokens_arg = 1024;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto nx = [&]() { return std::string(argv[++i]); };
@@ -4620,7 +4624,8 @@ int main(int argc, char** argv) {
         eng.mtp.tens.clear();
         if (eng.mtp_map) { munmap(eng.mtp_map, eng.mtp_len); eng.mtp_map = nullptr; eng.mtp_len = 0; }
     }
-    if (serve) return run_serve_protocol(eng, eng.maxctx, eos_id, std::filesystem::path(model).filename().string(), eng.mtp_ok || eng.df.ok, std::min<uint32_t>(draft_k > 0 ? draft_k : 2u, eng.df.ok ? Engine::Dflash2::kMaxDrafts : 3u), prefix_cache_arg != 0, max_ckpts_arg, conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg);
+    if (draft_k == 0) draft_k = eng.df.ok ? Engine::Dflash2::kMaxDrafts : 2u;
+    if (serve) return run_serve_protocol(eng, eng.maxctx, eos_id, std::filesystem::path(model).filename().string(), eng.mtp_ok || eng.df.ok, std::min<uint32_t>(draft_k, eng.df.ok ? Engine::Dflash2::kMaxDrafts : 3u), prefix_cache_arg != 0, max_ckpts_arg, conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg);
     std::ifstream pf_file;
     if (!serve) pf_file.open(prompts);
     std::istream& pf = serve ? std::cin : static_cast<std::istream&>(pf_file);
